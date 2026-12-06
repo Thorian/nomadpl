@@ -358,6 +358,12 @@ class GatewayTests(unittest.TestCase):
     def test_reset_content_has_zero_length_and_keeps_connection_usable(self):
         """A peer's invalid 205 body must not leave the browser waiting for bytes."""
         connection = self.connect()
+        connection.request("HEAD", "/reset")
+        response = connection.getresponse()
+        self.assertEqual(
+            (response.status, response.getheader("Content-Length"), response.read()),
+            (205, "0", b""),
+        )
         connection.request("GET", "/reset")
         response = connection.getresponse()
         self.assertEqual(

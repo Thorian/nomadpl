@@ -94,7 +94,9 @@ class Handler(BaseHTTPRequestHandler):
         has_length = False
         for key, value in headers:
             if key.lower() == "content-length":
-                if self.command == "HEAD" or response.status == 304:
+                if response.status not in (204, 205) and (
+                    self.command == "HEAD" or response.status == 304
+                ):
                     if value.isdigit():
                         self.send_header(key, value)
                         has_length = True
