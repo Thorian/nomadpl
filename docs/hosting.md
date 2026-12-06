@@ -50,6 +50,11 @@ nomadpl browse nomadpl://DESTINATION/ --port 8080
 Visit the printed browser address. Both example sites have a PHP form. NomadNet
 pages still output Micron; PHP does not convert HTML to Micron.
 
+Interpreter routes select an existing file, such as `/form.php?view=profile`.
+The host does not read `.htaccess`, apply rewrite rules or map
+`/index.php/extra/path` into CGI PATH_INFO. Use query parameters for these page
+scripts, or host a WSGI application when application-defined routing is needed.
+
 ## Sites and state
 
 Copy the example directory to your service directory before editing it. Paths in
@@ -69,7 +74,7 @@ Known script suffixes are not served as source without an interpreter. Put only
 public assets and intended page scripts in these roots; keep includes,
 dependencies, backups and private application data elsewhere.
 
-File contents are read on every request. NomadNet page paths are registered at
+File contents are read on every request. NomadPL static files support bounded byte ranges even when the whole file exceeds the response limit. See the README for compression and large-download behavior. NomadNet page paths are registered at
 startup; restart after adding or removing files or changing configuration.
 Announcements begin shortly after startup and repeat at announce_interval seconds.
 
@@ -165,3 +170,19 @@ On Windows, use a service manager with the same foreground command.
 
 SIGINT and SIGTERM stop the announce loop. Allow in-flight interpreters to finish
 before forcibly stopping the process. Back up private state while stopped.
+
+## Deployment checks
+
+Run `nomadpl host --config /absolute/path/host.toml --check` before restarting a
+service. This validates configuration, public roots and interpreter availability;
+it does not execute PHP, establish a Reticulum route or prove that a remote
+browser can connect. Keep the existing state directory and identity files when
+upgrading.
+
+After starting, verify both printed destination addresses from another client.
+Check a static page, a PHP form and an identified page if access control is used.
+A NomadNet page must still emit Micron. Changes to native page registrations need
+a restart; editing an already registered page's content does not.
+
+The [troubleshooting guide](troubleshooting.md) lists common failures and the
+limits that apply before and after compression.

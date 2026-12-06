@@ -13,6 +13,15 @@ from .http import Limits, Response
 from .urls import decoded_path, target_parts
 
 
+def range_number(value, maximum):
+    """Clamp an arbitrarily long decimal range field before converting it to an integer."""
+    value = value.lstrip("0") or "0"
+    ceiling = str(maximum)
+    if len(value) > len(ceiling) or (len(value) == len(ceiling) and value >= ceiling):
+        return maximum
+    return int(value)
+
+
 class StaticSite:
     def __init__(
         self,
@@ -78,14 +87,14 @@ class StaticSite:
                 return Response.text(404, "Not found")
             with file.open("rb") as stream:
                 stat = os.fstat(stream.fileno())
-                if stat.st_size > self.limits.response_body:
-                    return Response.text(413, "File exceeds response limit")
-                body = stream.read(self.limits.response_body + 1)
-            if len(body) > self.limits.response_body:
-                return Response.text(413, "File exceeds response limit")
+                return self._serve_file(request, file, stream, stat)
         except OSError:
             return Response.text(404, "Not found")
-        etag = '"' + hashlib.sha256(body).hexdigest() + '"'
+
+    def _serve_file(self, request, file, stream, stat):
+        """Hash a file in bounded memory and read only the requested representation bytes."""
+        size = stat.st_size
+        etag = '"' + hashlib.file_digest(stream, "sha256").hexdigest() + '"'
         mime = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
         if mime.startswith("text/") or mime in (
             "application/javascript",
@@ -96,7 +105,12 @@ class StaticSite:
             ("Content-Type", mime),
             ("ETag", etag),
             ("Last-Modified", formatdate(stat.st_mtime, usegmt=True)),
-            ("Cache-Control", self.cache_control),
+            (
+                "Cache-Control",
+                "private, no-store"
+                if request.remote_identity is not None
+                else self.cache_control,
+            ),
             ("Accept-Ranges", "bytes"),
             ("X-Content-Type-Options", "nosniff"),
         ]
@@ -119,7 +133,7 @@ class StaticSite:
                 pass
         if unchanged:
             return Response(304, headers)
-        status = 200
+        status, start, end = 200, 0, size - 1
         byte_range = request.header("Range") if request.method == "GET" else None
         if_range = request.header("If-Range")
         if byte_range and if_range and if_range != etag:
@@ -133,13 +147,29 @@ class StaticSite:
             # Unsupported/malformed/multiple ranges are ignored per HTTP semantics.
             if match and any(match.groups()):
                 first, last = match.groups()
-                start = int(first) if first else max(0, len(body) - int(last))
-                end = min(int(last), len(body) - 1) if first and last else len(body) - 1
-                if start > end or start >= len(body) or (not first and int(last) == 0):
+                # Clamp decimal fields before conversion, including numbers longer
+                # than Python's integer-string safety limit.
+                first_value = range_number(first, size)
+                last_value = range_number(last, size)
+                start = first_value if first else max(0, size - last_value)
+                end = min(last_value, size - 1) if first and last else size - 1
+                if start > end or start >= size or (not first and last_value == 0):
                     return Response(
-                        416, headers + [("Content-Range", f"bytes */{len(body)}")]
+                        416, headers + [("Content-Range", f"bytes */{size}")]
                     )
-                headers.append(("Content-Range", f"bytes {start}-{end}/{len(body)}"))
-                body, status = body[start : end + 1], 206
-        headers.append(("Content-Length", str(len(body))))
-        return Response(status, headers, b"" if request.method == "HEAD" else body)
+                headers.append(("Content-Range", f"bytes {start}-{end}/{size}"))
+                status = 206
+        length = max(0, end - start + 1)
+        if request.method == "HEAD":
+            return Response(status, headers + [("Content-Length", str(length))])
+        if length > self.limits.response_body:
+            return Response.text(413, "File exceeds response limit")
+        stream.seek(start)
+        body = stream.read(length)
+        if (
+            len(body) != length
+            or os.fstat(stream.fileno()).st_mtime_ns != stat.st_mtime_ns
+        ):
+            return Response.text(503, "File changed during request; try again")
+        headers.append(("Content-Length", str(length)))
+        return Response(status, headers, body)

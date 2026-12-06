@@ -8,6 +8,7 @@ import threading
 import time
 from http.client import HTTPConnection
 from pathlib import Path
+from unittest.mock import patch
 
 import RNS
 
@@ -174,8 +175,19 @@ else:
             and dict(response.headers)["Location"] == "/echo?q=redirect#anchor"
         )
         # A large body exercises Reticulum Resources instead of a single packet.
-        response = static.request(Request("GET", "/large.bin"))
+        receipts = []
+        send_request = static._link.request
+
+        def measured_request(*args, **kwargs):
+            """Record transfer sizes from the real Reticulum response receipt."""
+            receipt = send_request(*args, **kwargs)
+            receipts.append(receipt)
+            return receipt
+
+        with patch.object(static._link, "request", side_effect=measured_request):
+            response = static.request(Request("GET", "/large.bin"))
         assert len(response.body) == 65536 and response.body == bytes(range(256)) * 256
+        assert receipts[0].response_transfer_size < receipts[0].response_size / 4
         actor = load_identity(directory / "visitor.identity")
         with_identity = Client(addresses["hosted_web"], identity=actor)
         anonymous = Client(addresses["hosted_web"])

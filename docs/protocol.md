@@ -46,3 +46,19 @@ Public static sites permit anonymous incoming links, as ordinary public NomadNet
 ## Application admission (0.2.1)
 
 Sites reject work beyond their concurrency or token-bucket admission limits with an ordinary 503 response. This does not change the wire version or destination namespace. Static hosts must keep private keys outside their public roots; the CLI enforces this and defaults to `public/`. Static serving denies directories named `state`.
+
+## Compression and static response limits
+
+The handler enables Reticulum Resource auto-compression. Reticulum 1.6 uses
+bzip2 and transmits the compressed form only when it saves space. Responses that
+fit in one packet bypass Resources. Compression is below the NomadPL envelope:
+no additional content encoding, base64 layer or client negotiation is needed.
+Body limits apply to uncompressed content.
+
+Static HEAD responses report the full representation size even for large files.
+A single byte range may be returned with 206 when its body fits the configured
+response limit, independently of the full file size. Oversized full bodies or
+ranges return 413. Unsatisfiable ranges return 416 with Content-Range. Unsupported
+multiple or malformed ranges are ignored, leaving normal full-response rules.
+Identified static responses use private, no-store caching. Dynamic applications
+remain responsible for their own cache policy.

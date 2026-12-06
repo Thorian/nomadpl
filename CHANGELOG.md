@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.2
+
+- Allow bounded byte ranges and HEAD metadata for static files larger than the response limit, without loading the full file into memory.
+- Prevent identified static pages from advertising public caching.
+- Send zero-length HTTP framing for 205 responses, even if a peer supplies a body.
+- Explicitly enable Reticulum response compression and verify actual compressed transfers in the network test.
+- Document compression, large downloads, deployment checks and troubleshooting. Update stale version references.
+
 ## 0.3.1
 
 - Retry path discovery within the request deadline when the network connects after a page is opened.

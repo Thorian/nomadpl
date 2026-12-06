@@ -109,6 +109,68 @@ class StaticTests(unittest.TestCase):
         )
         self.assertEqual(response.status, 413)
 
+    def test_large_file_ranges_and_head_respect_the_response_limit(self):
+        """Download bounded slices of a file larger than one permitted response."""
+        data = bytes(range(256)) * 16
+        (self.root / "download.bin").write_bytes(data)
+        app = StaticSite(self.root, limits=Limits(response_body=128))
+        response = app(Request("HEAD", "/download.bin"))
+        self.assertEqual((response.status, response.body), (200, b""))
+        self.assertEqual(dict(response.headers)["Content-Length"], str(len(data)))
+        etag = dict(response.headers)["ETag"]
+        for value, expected in (
+            ("bytes=100-199", data[100:200]),
+            ("bytes=-64", data[-64:]),
+        ):
+            response = app(Request("GET", "/download.bin", [("Range", value)]))
+            self.assertEqual((response.status, response.body), (206, expected))
+            self.assertEqual(dict(response.headers)["ETag"], etag)
+        self.assertEqual(app(Request("GET", "/download.bin")).status, 413)
+        self.assertEqual(
+            app(Request("GET", "/download.bin", [("Range", "bytes=0-200")])).status, 413
+        )
+        self.assertEqual(
+            app(Request("GET", "/download.bin", [("If-None-Match", etag)])).status, 304
+        )
+        self.assertEqual(
+            app(
+                Request(
+                    "GET",
+                    "/download.bin",
+                    [("Range", "bytes=0-10"), ("If-Range", '"old"')],
+                )
+            ).status,
+            413,
+        )
+
+    def test_very_long_range_numbers_and_empty_files(self):
+        """Handle huge decimal fields without failing Python's integer conversion limit."""
+        for value, status in (
+            ("bytes=" + "9" * 5000 + "-", 416),
+            ("bytes=0-" + "9" * 5000, 206),
+            ("bytes=-" + "9" * 5000, 206),
+        ):
+            self.assertEqual(
+                self.app(Request("GET", "/", [("Range", value)])).status, status
+            )
+        (self.root / "empty.bin").touch()
+        self.assertEqual(self.app(Request("GET", "/empty.bin")).body, b"")
+        self.assertEqual(
+            self.app(Request("GET", "/empty.bin", [("Range", "bytes=0-")])).status, 416
+        )
+
+    def test_identified_static_responses_are_not_stored_by_browsers(self):
+        """Keep protected content out of public and persistent browser caches."""
+        identity = bytes.fromhex("12" * 16)
+        (self.root / "index.html.allowed").write_text(identity.hex())
+        response = self.app(Request("GET", "/", remote_identity=identity))
+        self.assertEqual(response.status, 200)
+        self.assertEqual(dict(response.headers)["Cache-Control"], "private, no-store")
+        etag = dict(response.headers)["ETag"]
+        self.assertEqual(
+            self.app(Request("GET", "/", [("If-None-Match", etag)])).status, 403
+        )
+
 
 class ProtocolTests(unittest.TestCase):
     def test_url_resolution(self):
@@ -223,6 +285,8 @@ class GatewayTests(unittest.TestCase):
                 owner.requests.append(request)
                 if request.target == "/redirect":
                     return Response(302, [("Location", "/next?q=1#anchor")])
+                if request.target == "/reset":
+                    return Response(205, [("Content-Length", "999")], b"ignored")
                 return Response(
                     200,
                     [
@@ -290,6 +354,19 @@ class GatewayTests(unittest.TestCase):
         response = connection.getresponse()
         self.assertEqual(response.status, 501)
         response.read()
+
+    def test_reset_content_has_zero_length_and_keeps_connection_usable(self):
+        """A peer's invalid 205 body must not leave the browser waiting for bytes."""
+        connection = self.connect()
+        connection.request("GET", "/reset")
+        response = connection.getresponse()
+        self.assertEqual(
+            (response.status, response.getheader("Content-Length"), response.read()),
+            (205, "0", b""),
+        )
+        connection.request("GET", "/")
+        response = connection.getresponse()
+        self.assertEqual((response.status, response.read()), (200, b"\x00\xff"))
 
     def test_per_site_hostname_is_enforced(self):
         """

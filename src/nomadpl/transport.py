@@ -66,6 +66,7 @@ class Site:
             REQUEST_PATH,
             response_generator=self._respond,
             allow=RNS.Destination.ALLOW_ALL,
+            auto_compress=True,
         )
 
     @property

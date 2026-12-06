@@ -2,7 +2,7 @@
 
 A separately distributable Python library for HTML, CSS, images and web applications over Reticulum, using dedicated **`nomadpl.node` destinations**.
 
-Version 0.3.0 is an experimental, pre-1.0 release. APIs may change; see the changelog before upgrading.
+Version 0.3.2 is an experimental, pre-1.0 release. APIs may change; see the changelog before upgrading.
 
 For development, see [CONTRIBUTING.md](CONTRIBUTING.md). GitHub publication and distribution checks are in [RELEASING.md](RELEASING.md); version history is in [CHANGELOG.md](CHANGELOG.md).
 
@@ -13,7 +13,7 @@ NomadPL uses its own application name, `nomadpl`, with the `node` aspect. NomadN
 Run `nomadpl host --config examples/host/host.toml` to host NomadNet and NomadPL
 pages with PHP or other external interpreters. Each site has a persistent key,
 separate public roots and its own announcements. See the [hosting guide](docs/hosting.md)
-for setup, forms, visitor identification and service configuration.
+for setup, forms, visitor identification and service configuration. The [troubleshooting guide](docs/troubleshooting.md) covers connection failures, PHP setup and downloads.
 
 ## Install and serve
 
@@ -68,7 +68,24 @@ The remote site is mounted at `/`, so `/assets/style.css`, `../images/photo.png`
 
 Static hosts refuse path traversal, paths outside the site root, hidden files, Windows alternate-stream paths and downloadable `.allowed` sidecars. A page with a sidecar requires a listed verified identity. Directory listings are disabled. The static `serve` command does not execute scripts; use `host` for external interpreters. Add/remove files without restarting. No NomadNet `/page/...` aliases are registered.
 
-This is a bounded request/response web transport, not a full replacement for every HTTP server feature. Defaults: 2 MiB request bodies, 16 MiB response bodies, 8 KiB URLs, 64 KiB headers, 120-second total network request timeout, and 32 browser connections. Configure `Limits` in library integrations; `--timeout` changes the CLI network timeout. Files and WSGI responses are buffered. WebSockets, streaming/SSE, HTTP/2, CONNECT, TRACE, chunked uploads, multipart byte ranges and reverse-proxy TLS termination are not implemented. The loopback gateway denies requests initiated by other browser origins. For public Internet HTTP serving, put your application behind a maintained HTTP server rather than exposing this local bridge.
+This is a bounded request/response web transport, not a full replacement for every HTTP server feature. Defaults: 2 MiB request bodies, 16 MiB response bodies, 8 KiB URLs, 64 KiB headers, 120-second total network request timeout, and 32 browser connections. Configure `Limits` in library integrations; `--timeout` changes the CLI network timeout. Each returned body is buffered. Static files larger than the response limit can be downloaded in smaller byte ranges; HEAD reports their full size. WSGI and interpreter responses must fit the limit in full. WebSockets, streaming/SSE, HTTP/2, CONNECT, TRACE, chunked uploads, multipart byte ranges and reverse-proxy TLS termination are not implemented. The loopback gateway denies requests initiated by other browser origins. For public Internet HTTP serving, put your application behind a maintained HTTP server rather than exposing this local bridge.
+
+## Compression and large downloads
+
+NomadPL explicitly enables Reticulum's automatic Resource compression. In Reticulum 1.6, this uses bzip2 at its default level 9 before encryption and keeps the compressed form only when it is smaller. HTML, CSS, JavaScript and JSON usually benefit; JPEG, PNG and other compressed files often do not. Tiny responses sent in one packet bypass Resource compression. No HTTP `Content-Encoding` is added: Reticulum decompresses the envelope before NomadPL or the browser receives it. Compression does not change the wire version or destination address.
+
+The body-size limits apply to uncompressed data. Compression cannot make an oversized response acceptable. A static file larger than the response limit can be fetched using bounded single-byte-range requests:
+
+```python
+response = client.request(Request("GET", "/downloads/archive.zip", [
+    ("Range", "bytes=0-1048575"),
+]))
+# Check for 206 and Content-Range before appending the returned bytes.
+```
+
+Use HEAD to read Content-Length and ETag, then request successive ranges. Send the same ETag in If-Range and restart if the server returns a full 200 response because the file changed. A requested range larger than the response limit returns 413. Static ETags remain SHA256 hashes of the whole file; hashing uses bounded memory but reads the file for each request. Keep large downloads immutable while clients fetch them and verify their published checksum afterward.
+
+Identified static responses use `Cache-Control: private, no-store`, including allowlisted pages. Anonymous public assets retain the configured cache policy. Dynamic applications set their own caching rules and should prevent caching of private or user-specific output.
 
 ## Library use
 
@@ -122,7 +139,7 @@ python -m pip install build
 python -m build
 ```
 
-Distribute `dist/nomadpl-0.3.0-py3-none-any.whl` or the source archive. Installation does not depend on the sibling projects or the developer's source paths. Nothing is published to a package registry automatically. NomadPL code is MIT-licensed; the separately installed Reticulum dependency retains its own license. See [the wire protocol](docs/protocol.md) for gateway implementations.
+Distribute `dist/nomadpl-0.3.2-py3-none-any.whl` or the source archive. Installation does not depend on the sibling projects or the developer's source paths. Nothing is published to a package registry automatically. NomadPL code is MIT-licensed; the separately installed Reticulum dependency retains its own license. See [the wire protocol](docs/protocol.md) for gateway implementations.
 
 Version 0.2.0 changed the destination namespace from the initial prototype. Reuse existing identity files, but update bookmarks and browser gateway targets to the newly printed addresses. The old 0.1.0 destination addresses are not current NomadPL addresses.
 

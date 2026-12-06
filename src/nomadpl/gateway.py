@@ -51,7 +51,7 @@ class Gateway(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    server_version = "NomadPL/0.3"
+    server_version = "NomadPL/0.3.2"
 
     def setup(self):
         """Initialize the browser connection and apply the read timeout."""
@@ -101,7 +101,8 @@ class Handler(BaseHTTPRequestHandler):
                 continue
             self.send_header(key, value)
         if not has_length and response.status not in (204, 304):
-            self.send_header("Content-Length", str(len(response.body)))
+            length = 0 if response.status == 205 else len(response.body)
+            self.send_header("Content-Length", str(length))
         if self.close_connection:
             self.send_header("Connection", "close")
         self.end_headers()
